@@ -345,6 +345,83 @@ class NOCTIS(pl.LightningModule):
             final_score *= conf[:, None]                    # B x O
 
         final_score.clamp_(min=0.0, max=1.0)
+        # ===== TEMPORARY MATCHING DIAGNOSTICS =====
+        obj_ids = list(self.ref_dataset.obj_ids)
+
+        logging.info("========== MATCHING DIAGNOSTICS ==========")
+        logging.info("Number of proposals: {}".format(final_score.shape[0]))
+        logging.info("Number of reference objects: {}".format(final_score.shape[1]))
+        logging.info("Reference object IDs: {}".format(obj_ids))
+        logging.info("Final score shape: {}".format(tuple(final_score.shape)))
+
+        if final_score.shape[1] != len(obj_ids):
+            logging.error(
+                "MISMATCH: score columns ({}) != reference objects ({})".format(
+                    final_score.shape[1], len(obj_ids)
+                )
+            )
+        else:
+            # Which object wins for each proposal?
+            winner_indices = torch.argmax(final_score, dim=1)
+
+            winner_counts = torch.bincount(
+                winner_indices,
+                minlength=len(obj_ids)
+            )
+
+            logging.info("--- Winning category counts ---")
+
+            for idx, obj_id in enumerate(obj_ids):
+                logging.info(
+                    "obj_{:06d}: {} proposals".format(
+                        obj_id, winner_counts[idx].item()
+                    )
+                )
+
+            # Highest score achieved by each object across all proposals
+            logging.info("--- Maximum score per object ---")
+
+            max_scores = final_score.max(dim=0).values
+
+            for idx, obj_id in enumerate(obj_ids):
+                logging.info(
+                    "obj_{:06d}: {:.4f}".format(
+                        obj_id, max_scores[idx].item()
+                    )
+                )
+
+            # Inspect the top 3 matching categories for the 5 strongest proposals
+            logging.info("--- Top 3 categories for strongest proposals ---")
+
+            proposal_scores = final_score.max(dim=1).values
+            num_to_show = min(5, len(proposal_scores))
+
+            strongest_proposals = torch.topk(
+                proposal_scores, k=num_to_show
+            ).indices
+
+            for proposal_idx in strongest_proposals:
+                scores = final_score[proposal_idx]
+
+                top_scores, top_indices = torch.topk(
+                    scores, k=min(3, len(obj_ids))
+                )
+
+                matches = [
+                    "obj_{:06d}={:.4f}".format(
+                        obj_ids[idx.item()], score.item()
+                    )
+                    for score, idx in zip(top_scores, top_indices)
+                ]
+
+                logging.info(
+                    "Proposal {}: {}".format(
+                        proposal_idx.item(), ", ".join(matches)
+                    )
+                )
+
+        logging.info("========== END MATCHING DIAGNOSTICS ==========")
+        # ===== END TEMPORARY DIAGNOSTICS =====
 
         # choose best match and update detections
         (
@@ -361,7 +438,6 @@ class NOCTIS(pl.LightningModule):
         detections.add_attribute("score_distribution", pred_score_distribution)
         detections.add_attribute("object_ids", pred_object_indices)
         detections.apply_nms_per_object_id(self.post_processing_config.nms_threshold)
-        detections.keep_best_per_object_id()
         matching_stage_end_time = time.time()
 
         runtime = (proposal_stage_end_time - proposal_stage_start_time

@@ -6,6 +6,8 @@ __pycache__/
 /bop_toolkit/
 /datasets/*
 !/datasets/predefined_poses
+!/datasets/results
 groundingdino/
-info.md
 progress.md
+*.zip
+info.md
